@@ -1,4 +1,4 @@
-# Maya 1.9.0 — full source listing
+# Maya 1.9.1 — full source listing
 
 Same order as CODE_GUIDE.md.
 
@@ -45,6 +45,8 @@ async function printPdf(html) {
 }
 import { fileURLToPath } from 'node:url';
 import { openStore, now } from './store.js';
+import { createCli } from './services/cli.js';
+import { createPhone } from './services/phone.js';
 import { createTelegram } from './services/telegram.js';
 import { createWatches } from './services/watch.js';
 import { createBrowser } from './services/browser.js';
@@ -208,6 +210,17 @@ app.whenReady().then(async () => {
     },
   });
   services.telegram.start();
+  // Maya from any terminal (`maya "…"`), like Mercury's CLI: local only, a token in Maya's folder, no approvals from there.
+  services.cli = createCli({
+    tokenFile: join(dataDir, 'cli-token'),
+    isLocked: () => !!lockRef?.locked, // lockRef is set further down; only read when a request arrives
+    answer: async (text) => {
+      const reply = await ask({ text, store, tools: [...allTools, ...services.mcpClient.tools()], services: { ...services, confirm: async () => false }, conversationId: phoneConversation(), style: 'short' });
+      windows.broadcast('data:changed');
+      return reply;
+    },
+  });
+  services.cli.start().then((ok) => { if (ok && process.env.LOCALAPPDATA) services.cli.installCommand(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps')); }).catch(() => {});
   // Work timer: goodbye, a minute to say "wait", then a normal shutdown (apps can still ask to save).
   // ATHER_NO_SHUTDOWN: the live tests run the whole goodbye without ever switching the PC off.
   services.session = createSession({ store, activity: services.activity,
@@ -252,6 +265,7 @@ app.whenReady().then(async () => {
   };
   // Camera eyes: a webcam photo only when asked; OCR reads printed text from it.
   services.camera = () => windows.cameraFrame();
+  services.phone = createPhone(); // Maya works the apps on the user's Android phone over adb
   services.phoneCall = (number) => phoneCall({ pc: services.pc, open: (url) => shell.openExternal(url), number });
   services.ocr = async (image) => (await ml.call('ocr', image)).text || '';
   services.interpreter = (lang) => { if (lang) windows.expand(false); windows.toNotch('interpreter', lang); };
@@ -1613,7 +1627,7 @@ import { useAsk } from './shared/useAsk.js';
 import { startRecording, playSpeech, stopSpeech, chime } from './shared/audio.js';
 import { listenOnce, watchForInterrupt, isStopPhrase, matchWake, greeting, nextSentence } from './shared/voice.js';
 import { detectEmotion, afterFeeling } from './shared/emotion.js';
-import { parseCommand, parseYesNo } from './shared/voicecommands.js';
+import { parseCommand, parseYesNo, parseDictation } from './shared/voicecommands.js';
 import { workMood } from './shared/work.js';
 import { startNoiseSwitch } from './shared/noiseswitch.js';
 import { installVoiceHelpers } from './shared/voicenotes.js';
@@ -1663,6 +1677,7 @@ function Notch() {
   const turnText = useRef(''); // the answer as it streams, for speaking sentence by sentence
   turnText.current = turn?.text || '';
   const recorder = useRef(null);
+  const dictating = useRef(false); // hands-free typing in voice mode ("start dictation" … "stop dictation")
   const recMode = useRef(null); // 'ask' | 'dictate' | 'write' while the mic records
   const [timers, setTimers] = useState([]);
   const [, tick] = useState(0); // redraws the timer badge every second
@@ -1962,9 +1977,26 @@ function Notch() {
         }
         if (!text) continue;
         ather.voiceHeard();
+        // Hands-free typing (talk to Claude, ChatGPT or any chat box): everything said is typed until "stop dictation";
+        // "send it" presses Enter, "new line", "scratch that". An SOS still works while dictating.
+        if (dictating.current && parseCommand(text)?.cmd !== 'sos') {
+          const d = parseDictation(text);
+          if (d.action === 'stop') { dictating.current = false; chime(); setNotice(null); await say('Stopped typing.'); continue; }
+          const c = d.action === 'scratch' ? { cmd: 'keys', keys: 'ctrl+z' } : d.action === 'newline' ? { cmd: 'keys', keys: 'shift+enter' }
+            : d.action === 'send' ? { cmd: 'dictate', send: true } : { cmd: 'dictate', text: d.text, send: d.send };
+          const r = await ather.voiceCommand(c).catch((e) => ({ error: errText(e) }));
+          if (r?.error) await say(r.error); else flash('nod', 700);
+          continue;
+        }
         // "show numbers", "click 5", "help", "read the screen", "type …": done at once, no AI needed.
         // Commands come before "stop": while an alarm counts down, "stop" / "cancel" must cancel the alarm.
         const command = parseCommand(text);
+        if (command?.cmd === 'dictation') {
+          dictating.current = true;
+          setNotice({ title: 'Typing for you', body: 'Talk and I type it into your app. Say “send it” to send, “new line”, “scratch that”, or “stop dictation”.' });
+          await say('Okay, I am typing. Say send it when you are ready.');
+          continue;
+        }
         // "Good answer" / "bad answer": a bad one asks what to change, and Maya follows that from now on.
         if (command?.cmd === 'feedback') {
           let note = '';
@@ -3196,6 +3228,22 @@ const SHORTCUTS = {
   'zoom in': 'ctrl+=', 'zoom out': 'ctrl+-', 'find on page': 'ctrl+f',
 };
 
+/**
+ * While dictating (hands-free typing), what one utterance means: type it, send (Enter), a new line, undo the last
+ * part, or stop. "fix the login bug, send it" types the words and then sends.
+ */
+export function parseDictation(text) {
+  const raw = text.trim().replace(/[“”"]/g, '');
+  const t = raw.toLowerCase().replace(/[.,!?]+$/g, '').trim();
+  if (/^(stop|end|finish|exit|done)( (the )?(dictation|dictating|typing))?$|^stop dictation$|^டிக்டேஷன் நிறுத்து$|^நிறுத்து$/.test(t)) return { action: 'stop' };
+  if (/^(scratch|delete|undo|remove) (that|it|the last (bit|part|line))$|^undo$/.test(t)) return { action: 'scratch' };
+  if (/^(new|next) line$|^புது வரி$/.test(t)) return { action: 'newline' };
+  if (/^(send|submit|enter)( it| that| the message)?$|^press enter$|^அனுப்பு$/.test(t)) return { action: 'send' };
+  const m = raw.match(/^(.*?)[,.;\s]+(?:and )?(?:send|submit) it[.!]?$/i);
+  if (m && m[1].trim()) return { action: 'type', text: m[1].trim(), send: true };
+  return { action: 'type', text: raw };
+}
+
 /** Spoken yes / no for approval cards, in English and Tamil. null when it is neither. */
 export function parseYesNo(text) {
   const t = text.toLowerCase().replace(/[.,!?]/g, ' ').trim();
@@ -3273,6 +3321,16 @@ export function parseCommand(text) {
   }
   if (SHORTCUTS[t]) return { cmd: 'keys', keys: SHORTCUTS[t] };
   if (/^minimi[sz]e( (this|the) window)?$/.test(t)) return { cmd: 'minimize' };
+  // Windows by voice ("slide it to the left", "maximise", "move it to the other screen", "close the window").
+  m = t.match(/^(?:slide|snap|move|put|push|drag) (?:it|this|the window|this window|the app)? ?(?:to |towards )?(?:the )?(left|right)(?: side| half)?$/);
+  if (m) return { cmd: 'window', action: m[1] };
+  if (/^(maximi[sz]e|make it (big|bigger|full ?screen)|full ?size)( (this|the) window)?$/.test(t)) return { cmd: 'window', action: 'max' };
+  if (/^(restore|unmaximi[sz]e|make it (small|smaller))( (this|the) window)?$/.test(t)) return { cmd: 'window', action: 'restore' };
+  if (/^(move|send|put) (it|this|the window|this window) to the (other|next|second) (screen|monitor|display)$/.test(t)) return { cmd: 'window', action: 'screen' };
+  if (/^close (this|the) (window|app)$|^close it$/.test(t)) return { cmd: 'window', action: 'close' };
+  if (/^show (the )?desktop$/.test(t)) return { cmd: 'window', action: 'desktop' };
+  // Hands-free typing into any app (talk to Claude, ChatGPT or a chat box without the keyboard): see parseDictation.
+  if (/^(start|begin|turn on) (dictation|dictating|hands-?free typing)$|^dictation mode$|^type (everything|what) i say$|^டிக்டேஷன் (ஆரம்பி|தொடங்கு)$/.test(t)) return { cmd: 'dictation', on: true };
 
   // "write a letter…" and "type of animals…" are questions for Maya, not text to type.
   m = text.trim().match(/^(?:type(?!\s+of\b)|dictate|டைப் பண்ணு|எழுது)[:,]?\s+(.+)$/i);
@@ -3289,6 +3347,7 @@ export function parseCommand(text) {
 // always in the app the user is working in (never in Maya itself).
 import { cellCenter, toSendKeys } from '../tools/computer.js';
 import { createScanner } from './scanning.js';
+import { cleanDictation } from './dictate.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // UI Automation control types, as a person would say them.
@@ -3297,6 +3356,9 @@ const KINDS = { Button: 'button', Hyperlink: 'link', Edit: 'text box', Text: 'te
 const REPEATABLE =new Set(['scroll', 'keys', 'click', 'cell', 'drag', 'magnify', 'page', 'minimize']);
 const READ_LIMIT = 1500; // about a minute of speech; "read" again continues later
 // Windows Magnifier keys (virtual-key codes): Win + Plus / Minus / Esc, Ctrl + Alt + L / F / D for the view.
+// Windows key chords for window commands (Win = 0x5b, Shift = 0x10, Alt = 0x12, arrows 0x25-0x28, F4 = 0x73, D = 0x44).
+const WINDOW = { left: [0x5b, 0x25], right: [0x5b, 0x27], max: [0x5b, 0x26], restore: [0x5b, 0x28], screen: [0x5b, 0x10, 0x27], close: [0x12, 0x73], desktop: [0x5b, 0x44] };
+const WINDOW_SAID = { left: 'Moved to the left', right: 'Moved to the right', max: 'Maximised', restore: 'Restored', screen: 'Moved to the other screen', close: 'Closed', desktop: 'Desktop' };
 const MAGNIFIER = { in: [0x5b, 0xbb], out: [0x5b, 0xbd], off: [0x5b, 0x1b], lens: [0x11, 0x12, 0x4c], full: [0x11, 0x12, 0x46], docked: [0x11, 0x12, 0x44] };
 
 /** A document split into spoken pages of about a minute each, cut at a paragraph or sentence (exported for tests). */
@@ -3328,6 +3390,7 @@ export function snippetFor(all, said) {
 
 export function createVoiceControl({ pc, overlay, computer, bounds, keyboard = () => {}, sos = null, session = null, findDoc = null, snippets = () => ({}), scanMs = () => 1200, onScan = () => {} }) {
   let mode = null; // 'numbers' | 'grid' | 'scan' | null
+  let dictated = false; // hands-free typing: the last part typed since the last send (the next one gets a space)
   let elements = [];
   let scanner = null, scanTimer = null;
   let reading = { text: '', at: 0 };
@@ -3436,6 +3499,24 @@ export function createVoiceControl({ pc, overlay, computer, bounds, keyboard = (
           return { said: saved ? 'Typed it' : 'Typed' };
         }
         case 'minimize': await toApp(); await pc.minimizeForeground(); await refresh(); return { said: 'Minimised' };
+        case 'window': {
+          if (!WINDOW[c.action]) return { error: 'I can move a window left or right, maximise, restore, close it, or send it to the other screen.' };
+          await toApp(); await pc.chord(...WINDOW[c.action]); await refresh();
+          return { said: WINDOW_SAID[c.action] };
+        }
+        case 'dictate': {
+          // Hands-free typing: each spoken part is cleaned ("um" out, "comma" → ,) and typed after the last one.
+          await toApp();
+          if (c.text) {
+            let s = cleanDictation(c.text);
+            // A part that continues a sentence starts in lowercase ("…the auth file, and fix the bug"); "I" stays.
+            if (dictated && !/[.!?]$/.test(dictated) && !/^I\b/.test(s)) s = s.charAt(0).toLowerCase() + s.slice(1);
+            await pc.type(`${dictated ? ' ' : ''}${s}`);
+            dictated = s;
+          }
+          if (c.send) { await pc.keys(toSendKeys('enter')); dictated = false; }
+          return { said: c.send ? 'Sent' : 'Typed' };
+        }
         case 'scan': return c.on ? startScan() : (stopScan(), { said: 'Scanning stopped' });
         case 'switch': return api.press();
         case 'keyboard': keyboard(c.on); return { said: c.on ? 'Keyboard open' : 'Keyboard closed' };
@@ -4616,6 +4697,261 @@ export function createTelegram({ store, secrets, answer, transcribe = null, spea
     stop() { running = false; },
   };
 }
+```
+
+### src/main/services/cli.js
+
+```javascript
+// Talk to Maya from any terminal, like Mercury's `mercury` command: `maya "add a task to call the bank tomorrow"`.
+// A tiny HTTP endpoint on 127.0.0.1 only, guarded by a random token kept in Maya's data folder; `maya.cmd` (on the
+// user's PATH) reads the token and asks. Answers come from the same brain as the Telegram channel: anything that needs
+// an approval card is refused here, to be approved on the PC.
+import { createServer } from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export const CLI_PORT = 47321;
+
+/** The command the user types: a Windows batch file that asks the running Maya (PowerShell, no Node needed). Exported for tests. */
+export function cliScript(tokenFile, port = CLI_PORT) {
+  return [
+    '@echo off',
+    'rem Maya from the terminal: maya "what is on today?"',
+    'if "%~1"=="" (echo Usage: maya "your question or task"& echo Maya must be running on this PC.& exit /b 1)',
+    // The words go through an environment variable, so quotes and symbols in them never become PowerShell code.
+    'set "MAYA_ASK=%*"',
+    `powershell -NoProfile -NonInteractive -Command "$t = Get-Content -Raw '${tokenFile}'; $b = @{ text = $env:MAYA_ASK.Trim().Trim([char]34) } | ConvertTo-Json -Compress; ` +
+      `try { $r = Invoke-RestMethod -Uri 'http://127.0.0.1:${port}/ask' -Method Post -ContentType 'application/json; charset=utf-8' -Headers @{ Authorization = 'Bearer ' + $t.Trim() } -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 600; Write-Output $r.answer } ` +
+      'catch { Write-Output (\'Maya is not answering: \' + $_.Exception.Message + \' (is Maya running?)\'); exit 1 }"',
+  ].join('\r\n') + '\r\n';
+}
+
+/** answer(text) → reply text; isLocked() → true while Maya's PIN lock is on. */
+export function createCli({ answer, isLocked = () => false, tokenFile, port = CLI_PORT }) {
+  mkdirSync(dirname(tokenFile), { recursive: true });
+  if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(24).toString('hex'), { mode: 0o600 });
+  const token = Buffer.from(readFileSync(tokenFile, 'utf8').trim());
+  const authorized = (req) => {
+    const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+    return got.length === token.length && timingSafeEqual(got, token);
+  };
+  let busy = Promise.resolve();
+  const server = createServer((req, res) => {
+    const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
+    // Web pages cannot use this: no CORS, and a browser cannot know the token.
+    if (req.method !== 'POST' || req.url !== '/ask') return reply(404, { error: 'POST /ask' });
+    if (!authorized(req)) return reply(401, { error: 'Wrong or missing token.' });
+    if (isLocked()) return reply(423, { error: 'Maya is locked with a PIN. Unlock it on the PC.' });
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (d) => { raw += d; if (raw.length > 20_000) req.destroy(); });
+    req.on('end', () => {
+      let text = '';
+      try { text = String(JSON.parse(raw || '{}').text || '').trim(); } catch { /* not JSON */ }
+      if (!text) return reply(400, { error: 'Send {"text": "..."}' });
+      // One question at a time, in order, like typing to Maya.
+      busy = busy.then(() => answer(text)).then((a) => reply(200, { answer: a }), (e) => reply(500, { error: e.message }));
+    });
+  });
+  return {
+    start: () => new Promise((resolve) => { server.once('error', () => resolve(false)); server.listen(port, '127.0.0.1', () => resolve(true)); }),
+    stop: () => server.close(),
+    /** Puts maya.cmd in a folder on the user's PATH (WindowsApps is on it by default). */
+    installCommand(dir) {
+      const file = join(dir, 'maya.cmd');
+      writeFileSync(file, cliScript(tokenFile, port));
+      return file;
+    },
+  };
+}
+```
+
+### src/main/services/phone.js
+
+```javascript
+// Maya uses the apps on your Android phone (like the Mika / phone-agent repos): it reads the screen as numbered buttons
+// from Android's own UI dump, then taps, types, scrolls and opens apps over adb. Free; nothing leaves your PC and phone.
+// Needs "USB debugging" (or Wireless debugging) switched on once in the phone's Developer options.
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { RISKY } from './browser.js';
+
+// Taps that spend money, send, post or delete wait for the user's OK (the same rule as Maya's browser).
+export const phoneRisky = (label) => RISKY.test(label || '') || /\b(pay|₹|rs\.?\s?\d|upi|place order|confirm order)\b/i.test(label || '');
+
+// Common apps by spoken name; anything else is matched against the installed package names.
+const APPS = { whatsapp: 'com.whatsapp', youtube: 'com.google.android.youtube', chrome: 'com.android.chrome', gmail: 'com.google.android.gm',
+  maps: 'com.google.android.apps.maps', 'google maps': 'com.google.android.apps.maps', instagram: 'com.instagram.android', telegram: 'org.telegram.messenger',
+  spotify: 'com.spotify.music', camera: 'com.android.camera', settings: 'com.android.settings', photos: 'com.google.android.apps.photos',
+  'play store': 'com.android.vending', phone: 'com.google.android.dialer', messages: 'com.google.android.apps.messaging', calendar: 'com.google.android.calendar',
+  gpay: 'com.google.android.apps.nbu.paisa.user', 'google pay': 'com.google.android.apps.nbu.paisa.user', phonepe: 'com.phonepe.app', paytm: 'net.one97.paytm',
+  swiggy: 'in.swiggy.android', zomato: 'com.application.zomato', amazon: 'in.amazon.mShop.android.shopping', flipkart: 'com.flipkart.android' };
+
+/** Where adb is: on the PATH, the Android SDK, or the WinGet Platform-Tools package. */
+export function findAdb(env = process.env) {
+  const tries = [join(env.LOCALAPPDATA || '', 'Android', 'Sdk', 'platform-tools', 'adb.exe'), join(env.ANDROID_HOME || env.ANDROID_SDK_ROOT || '', 'platform-tools', 'adb.exe'),
+    join(env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Packages', 'Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe', 'platform-tools', 'adb.exe')];
+  return tries.find((p) => p && existsSync(p)) || 'adb';
+}
+
+/** Android's UI dump (uiautomator XML) → numbered things a person can see and tap. Exported for tests. */
+export function parseScreen(xml) {
+  const items = [];
+  for (const m of String(xml).matchAll(/<node\b([^>]*?)\/?>/g)) {
+    const a = Object.fromEntries([...m[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#10;/g, ' ')]));
+    const label = (a.text || a['content-desc'] || '').trim();
+    const b = /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(a.bounds || '');
+    if (!b || a.visible === 'false') continue;
+    const [x1, y1, x2, y2] = b.slice(1).map(Number);
+    const tappable = a.clickable === 'true' || a['long-clickable'] === 'true';
+    const field = /EditText/.test(a.class || '');
+    if (!label && !tappable && !field) continue;
+    if (x2 - x1 < 4 || y2 - y1 < 4) continue;
+    items.push({ i: items.length + 1, label: label || (field ? 'text box' : (a['resource-id'] || '').split('/').pop().replace(/_/g, ' ')), x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2), kind: field ? 'text box' : tappable ? 'button' : 'text' });
+  }
+  return items;
+}
+
+/** Text for `adb shell input text`: spaces become %s and shell characters are escaped. Exported for tests. */
+export const adbText = (s) => String(s).replace(/[\\'"`$&|;<>()*?~#!]/g, (c) => `\\${c}`).replace(/ /g, '%s');
+
+/** run(args) → stdout string; tests pass a fake adb. */
+export function createPhone({ run = null } = {}) {
+  const adb = findAdb();
+  const exec = run || ((args, opts = {}) => new Promise((resolve, reject) => execFile(adb, args, { windowsHide: true, timeout: 20_000, maxBuffer: 16 * 1024 * 1024, encoding: opts.binary ? 'buffer' : 'utf8' },
+    (e, out, err) => (e ? reject(new Error(String(err || e.message).trim() || 'adb failed')) : resolve(out)))));
+  let screen = []; // the numbered items from the last look
+
+  async function device() {
+    const out = await exec(['devices', '-l']).catch((e) => { throw new Error(/ENOENT|not recognized/.test(e.message) ? 'adb is not installed. Install Android Platform-Tools, then connect your phone.' : e.message); });
+    const lines = String(out).split('\n').slice(1).map((l) => l.trim()).filter(Boolean);
+    const ready = lines.find((l) => /\sdevice\b/.test(l));
+    if (!ready) {
+      if (lines.some((l) => /unauthorized/.test(l))) throw new Error('Your phone is asking "Allow USB debugging?": tap Allow on the phone, then try again.');
+      throw new Error('No phone is connected. Connect it with a USB cable and switch on USB debugging (Settings → Developer options), or pair it with Wireless debugging.');
+    }
+    return { serial: ready.split(/\s+/)[0], model: (/model:(\S+)/.exec(ready) || [])[1]?.replace(/_/g, ' ') || 'phone' };
+  }
+  const shell = (...a) => exec(['shell', ...a]);
+
+  return {
+    device,
+    /** What is on the phone now: numbered buttons, text boxes and texts (and a screenshot for the AI to look at). */
+    async look({ picture = true } = {}) {
+      const d = await device();
+      await shell('uiautomator', 'dump', '/sdcard/maya-ui.xml');
+      screen = parseScreen(await shell('cat', '/sdcard/maya-ui.xml'));
+      const png = picture ? await exec(['exec-out', 'screencap', '-p'], { binary: true }).catch(() => null) : null;
+      return { phone: d.model, items: screen, picture: png?.length ? `data:image/png;base64,${Buffer.from(png).toString('base64')}` : null };
+    },
+    item: (n) => screen.find((s) => s.i === n) || null,
+    async tap({ n, x, y }) {
+      await device();
+      const it = n ? screen.find((s) => s.i === n) : null;
+      if (n && !it) throw new Error(`There is no number ${n} on the phone screen: look again first.`);
+      await shell('input', 'tap', String(it ? it.x : Math.round(x)), String(it ? it.y : Math.round(y)));
+      return { tapped: it ? it.label : `${x},${y}` };
+    },
+    async type(text, { enter = false } = {}) {
+      await device();
+      if (/[^\x20-\x7e]/.test(text)) throw new Error('The phone keyboard over adb types English letters only; say it in English, or use the phone keyboard.');
+      await shell('input', 'text', adbText(text));
+      if (enter) await shell('input', 'keyevent', '66');
+      return { typed: text };
+    },
+    async key(name) {
+      await device();
+      const code = { back: 4, home: 3, enter: 66, recent: 187, apps: 187, delete: 67, 'volume up': 24, 'volume down': 25, power: 26 }[name];
+      if (!code) throw new Error('Keys: back, home, enter, recent apps, delete, volume up, volume down.');
+      await shell('input', 'keyevent', String(code));
+      return { pressed: name };
+    },
+    async scroll(direction = 'down') {
+      await device();
+      const size = /(\d+)x(\d+)/.exec(await shell('wm', 'size')) || [0, 1080, 2400];
+      const [w, h] = [Number(size[1]), Number(size[2])];
+      const [from, to] = direction === 'up' ? [0.3, 0.75] : [0.75, 0.3];
+      await shell('input', 'swipe', String(w / 2 | 0), String(h * from | 0), String(w / 2 | 0), String(h * to | 0), '350');
+      return { scrolled: direction };
+    },
+    async open(app) {
+      await device();
+      const name = String(app).toLowerCase().trim();
+      let pkg = APPS[name];
+      if (!pkg) {
+        const list = String(await shell('pm', 'list', 'packages')).split('\n').map((l) => l.replace('package:', '').trim()).filter(Boolean);
+        const word = name.replace(/[^a-z0-9]/g, '');
+        pkg = list.find((p) => p.split('.').some((part) => part === word)) || list.find((p) => p.replace(/\./g, '').includes(word));
+      }
+      if (!pkg) return { error: `"${app}" is not installed on the phone.` };
+      await shell('monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1');
+      return { opened: app, package: pkg };
+    },
+  };
+}
+```
+
+### src/main/tools/phone.js
+
+```javascript
+// Phone agent tools: Maya works the apps on the user's Android phone (adb), looking before it acts.
+import { phoneRisky } from '../services/phone.js';
+
+const str = (description) => ({ type: 'string', description });
+const int = (description) => ({ type: 'integer', description });
+const obj = (properties, required = []) => ({ type: 'object', properties, required });
+const list = (items) => items.map((s) => `${s.i} ${s.kind}: ${s.label}`).join('\n');
+
+export const phoneTools = [
+  {
+    name: 'phone_look',
+    description: 'See the user\'s Android phone screen: numbered buttons, text boxes and texts, plus a picture. Use first for any task on the phone ("on my phone…"), and again after each step to check it worked.',
+    parameters: obj({}),
+    run: async (_, { services }) => {
+      const s = await services.phone.look();
+      return { phone: s.phone, screen: list(s.items) || 'Nothing readable on screen (a game or video?): look at the picture.', ...(s.picture ? { attachImage: s.picture } : {}) };
+    },
+  },
+  {
+    name: 'phone_open',
+    description: 'Open an app on the user\'s phone: "open WhatsApp on my phone", "open YouTube on the phone".',
+    parameters: obj({ app: str('App name, e.g. WhatsApp, YouTube, Chrome, Maps') }, ['app']),
+    run: ({ app }, { services }) => services.phone.open(app),
+  },
+  {
+    name: 'phone_tap',
+    description: 'Tap a numbered item from phone_look. Paying, ordering, sending, posting or deleting asks the user first.',
+    parameters: obj({ number: int('Item number from phone_look') }, ['number']),
+    run: async ({ number }, { services }) => {
+      const it = services.phone.item(number);
+      // Like a careful person: never spend money or send something without a yes.
+      if (it && phoneRisky(it.label) && !(await services.confirm?.({ name: 'phone_tap', args: { tap: it.label, on: 'your phone' } }))) {
+        return { denied: true, message: `Not tapped: "${it.label}" needs the user's OK.` };
+      }
+      return services.phone.tap({ n: number });
+    },
+  },
+  {
+    name: 'phone_type',
+    description: 'Type text into the box that is selected on the phone (tap the box first). enter: true also presses Enter (search).',
+    parameters: obj({ text: str('What to type (English letters)'), enter: { type: 'boolean' } }, ['text']),
+    run: ({ text, enter }, { services }) => services.phone.type(text, { enter }),
+  },
+  {
+    name: 'phone_key',
+    description: 'Press a phone key: back, home, enter, recent, delete, volume up, volume down.',
+    parameters: obj({ key: { type: 'string', enum: ['back', 'home', 'enter', 'recent', 'delete', 'volume up', 'volume down'] } }, ['key']),
+    run: ({ key }, { services }) => services.phone.key(key),
+  },
+  {
+    name: 'phone_scroll',
+    description: 'Scroll the phone screen up or down.',
+    parameters: obj({ direction: { type: 'string', enum: ['up', 'down'] } }, ['direction']),
+    run: ({ direction }, { services }) => services.phone.scroll(direction),
+  },
+];
 ```
 
 ### src/renderer/sos.html
@@ -5980,7 +6316,7 @@ export const BASE_MODEL = 'qwen3.5:4b';
 export const BRAIN_MODEL = 'ather-brain'; // BASE_MODEL with a bigger context, see ensureBrainModel
 const MAX_TOOL_ROUNDS = 6;
 // Tools that read the user's screen, files or mail are not offered to cloud models without permission.
-export const CLOUD_PRIVATE = /^(screen_look|files_|open_file|python_|images_(blur|remove|upscale)|mail_|fs_|computer_|clipboard_|camera_|contacts_|call_contact|whatsapp_|diary_|medical_)/;
+export const CLOUD_PRIVATE = /^(screen_look|files_|open_file|python_|images_(blur|remove|upscale)|mail_|fs_|computer_|clipboard_|camera_|contacts_|call_contact|whatsapp_|diary_|medical_|phone_)/;
 const AGENT_ROUNDS = 25;
 const BUILDER_ROUNDS = 40;
 const COMPUTER_ROUNDS = 30;
@@ -6856,8 +7192,9 @@ import { everydayTools } from './everyday.js';
 import { peopleTools } from './people.js';
 import { mayaTools } from './maya.js';
 import { browserTools } from './browser.js';
+import { phoneTools } from './phone.js';
 
-export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools];
+export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools, ...phoneTools];
 ```
 
 ### src/main/tools/select.js
@@ -6868,6 +7205,8 @@ export const allTools = [...productivityTools, ...extraTools, ...assistantTools,
 const ALWAYS = ['memory_save', 'web_search', 'tasks_create', 'reminders_create', 'notes_create', 'app_undo', 'history_query'];
 
 const GROUPS = [
+  // The user's Android phone (adb)
+  [/\b(on|in|from|with|using) (my|the) (phone|mobile|android)\b|\bphone screen\b|\bmy phone'?s\b|\bon the phone app\b/i, /^phone_/],
   // People and feelings
   [/\b(whats ?app|message (to )?\w+|text (to )?\w+|call\b|ring|phone|contacts?|number of|save .* number)/i, /^(contacts_|call_contact|whatsapp_message)/],
   [/\b(diary|journal|dear diary|how was my (week|day|month)|what did i write|i feel|i'?m feeling|my mood)/i, /^diary_/],
@@ -17639,7 +17978,7 @@ const MODULES = [
       'src/main/services/holdkeys.js', 'src/main/services/dictate.js',
       'src/renderer/shared/voicecommands.js', 'src/main/services/voicecontrol.js', 'src/renderer/overlay.html', 'src/renderer/overlay.jsx',
       'src/renderer/app/Accessibility.jsx', 'src/renderer/app/Speak.jsx', 'src/renderer/shared/speakboard.js', 'src/renderer/shared/noiseswitch.js', 'src/renderer/shared/voicenotes.js', 'src/main/services/scanning.js', 'src/main/services/keyboard.js', 'src/renderer/keyboard.html', 'src/renderer/keyboard.jsx',
-      'src/main/services/sos.js', 'src/main/services/telegram.js', 'src/renderer/sos.html', 'src/renderer/sos.jsx', 'src/main/services/session.js', 'src/main/services/chatbots.js', 'src/renderer/shared/MicButton.jsx',
+      'src/main/services/sos.js', 'src/main/services/telegram.js', 'src/main/services/cli.js', 'src/main/services/phone.js', 'src/main/tools/phone.js', 'src/renderer/sos.html', 'src/renderer/sos.jsx', 'src/main/services/session.js', 'src/main/services/chatbots.js', 'src/renderer/shared/MicButton.jsx',
       'src/renderer/app.html', 'src/renderer/app.jsx', 'src/renderer/app.css', 'src/renderer/shared/base.css', 'src/renderer/app/Chat.jsx', 'src/renderer/app/Home.jsx']],
   ['2. Supervisor Orchestration Core', 'Understands the request, picks the model, chooses tools, plans multi-step goals (Agent and Builder modes) and runs workflows.',
     ['src/main/brain.js', 'src/main/models.js', 'src/main/personality.js', 'src/main/providers.js', 'src/main/ollama.js', 'src/main/tools/index.js', 'src/main/tools/select.js', 'src/main/services/skills.js', 'src/main/services/learning.js', 'src/main/services/worklog.js', 'src/main/tools/maya.js', 'src/renderer/app/Skills.jsx', 'src/renderer/app/Monitor.jsx', 'src/renderer/app/Agent.jsx', 'src/renderer/app/Connections.jsx', 'src/renderer/app/Brain.jsx', 'src/renderer/shared/work.js',
@@ -18529,6 +18868,48 @@ test('live: Maya\'s browser reads, types (never passwords), clicks and goes back
 });
 ```
 
+### test/cli.test.js
+
+```javascript
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { createCli } from '../src/main/services/cli.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'maya-cli-'));
+const port = 47000 + Math.floor(Math.random() * 900);
+
+test('the terminal command asks the running Maya and prints the answer', async () => {
+  const asked = [];
+  let locked = false;
+  const cli = createCli({ tokenFile: join(dir, 'cli-token'), port, isLocked: () => locked, answer: async (t) => { asked.push(t); return `Done: ${t}`; } });
+  assert.equal(await cli.start(), true);
+  try {
+    const token = readFileSync(join(dir, 'cli-token'), 'utf8').trim();
+    const post = (headers, body) => fetch(`http://127.0.0.1:${port}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+    assert.equal((await post({}, '{"text":"hi"}')).status, 401); // no token
+    assert.equal((await post({ Authorization: 'Bearer wrong-token-0000000000000000000000000000' }, '{"text":"hi"}')).status, 401);
+    assert.equal((await post({ Authorization: `Bearer ${token}` }, '{}')).status, 400);
+    assert.deepEqual(await (await post({ Authorization: `Bearer ${token}` }, '{"text":"what is on today?"}')).json(), { answer: 'Done: what is on today?' });
+    locked = true;
+    assert.equal((await post({ Authorization: `Bearer ${token}` }, '{"text":"hi"}')).status, 423);
+    locked = false;
+
+    // The real maya.cmd, as a user would type it (quotes, an ampersand-free sentence with symbols).
+    const cmd = cli.installCommand(dir);
+    const out = await new Promise((resolve, reject) => execFile('cmd.exe', ['/d', '/c', cmd, 'add a task: call the bank (10am) tomorrow, it\'s urgent!'],
+      { windowsHide: true, timeout: 60_000 }, (e, so, se) => (e ? reject(new Error(se || e.message)) : resolve(so.trim()))));
+    assert.equal(out, "Done: add a task: call the bank (10am) tomorrow, it's urgent!");
+    assert.deepEqual(asked, ['what is on today?', "add a task: call the bank (10am) tomorrow, it's urgent!"]);
+  } finally {
+    cli.stop();
+  }
+});
+```
+
 ### test/coding-agent.test.js
 
 ```javascript
@@ -18884,6 +19265,54 @@ test('requests reach the camera and interpreter tools', () => {
   assert.ok(names('read this paper for me').includes('camera_read'));
   assert.ok(names('be my interpreter in Tamil').includes('interpreter'));
   assert.ok(!names('what is the capital of France').includes('camera_look'));
+});
+```
+
+### test/handsfree.test.js
+
+```javascript
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseCommand, parseDictation } from '../src/renderer/shared/voicecommands.js';
+import { createVoiceControl } from '../src/main/services/voicecontrol.js';
+
+/** A fake PC that records what Maya typed, pressed and chorded, always in the user's app (chrome). */
+function fakePc() {
+  const did = [];
+  const pc = {
+    foreground: async () => ({ hwnd: 5, process: 'chrome' }), activate: async () => {}, elements: async () => [],
+    type: async (t) => did.push(`type:${t}`), keys: async (k) => did.push(`keys:${k}`), chord: async (...k) => did.push(`chord:${k.map((x) => x.toString(16)).join('+')}`),
+  };
+  return { did, vc: createVoiceControl({ pc, overlay() {}, computer: { lastExternal: () => null }, bounds: () => ({}) }) };
+}
+
+test('window commands by voice (reel: "slide it to the left", "close the window")', async () => {
+  assert.deepEqual(parseCommand('Slide it to the left.'), { cmd: 'window', action: 'left' });
+  assert.deepEqual(parseCommand('move this window to the right side'), { cmd: 'window', action: 'right' });
+  assert.deepEqual(parseCommand('Maximize'), { cmd: 'window', action: 'max' });
+  assert.deepEqual(parseCommand('move it to the other screen'), { cmd: 'window', action: 'screen' });
+  assert.deepEqual(parseCommand('Close the window'), { cmd: 'window', action: 'close' });
+  assert.equal(parseCommand('close the deal with Rahul tomorrow'), null); // a sentence for Maya, not a command
+  const { did, vc } = fakePc();
+  assert.equal((await vc.run({ cmd: 'window', action: 'left' })).said, 'Moved to the left');
+  await vc.run({ cmd: 'window', action: 'close' });
+  assert.deepEqual(did, ['chord:5b+25', 'chord:12+73']); // Win+Left, Alt+F4
+});
+
+test('hands-free typing to coding agents: talk, then "send it"', async () => {
+  assert.deepEqual(parseCommand('start dictation'), { cmd: 'dictation', on: true });
+  assert.deepEqual(parseDictation('Fix the login bug in auth dot js, send it.'), { action: 'type', text: 'Fix the login bug in auth dot js', send: true });
+  assert.deepEqual(parseDictation('send it'), { action: 'send' });
+  assert.deepEqual(parseDictation('Scratch that.'), { action: 'scratch' });
+  assert.deepEqual(parseDictation('new line'), { action: 'newline' });
+  assert.deepEqual(parseDictation('Stop dictation.'), { action: 'stop' });
+  assert.deepEqual(parseDictation('Please send it to Rahul by Friday'), { action: 'type', text: 'Please send it to Rahul by Friday' });
+
+  const { did, vc } = fakePc();
+  await vc.run({ cmd: 'dictate', text: 'um open the auth file comma' });
+  await vc.run({ cmd: 'dictate', text: 'and fix the bug', send: true });
+  await vc.run({ cmd: 'dictate', text: 'thanks' });
+  assert.deepEqual(did, ['type:Open the auth file,', 'type: and fix the bug', 'keys:{ENTER}', 'type:Thanks']);
 });
 ```
 
@@ -20090,6 +20519,94 @@ test('contacts are found however a small model writes the name', () => {
   for (const who of ['Lakshmi (amma)', 'my amma', 'Amma', 'lakshmi', '"Lakshmi"']) assert.equal(findContact(store, who)?.name, 'Lakshmi', who);
   assert.equal(findContact(store, 'rahul')?.name, 'Rahul Kumar');
   assert.equal(findContact(store, 'priya'), null);
+});
+```
+
+### test/phone.test.js
+
+```javascript
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createPhone, parseScreen, adbText, phoneRisky } from '../src/main/services/phone.js';
+import { phoneTools } from '../src/main/tools/phone.js';
+import { selectTools } from '../src/main/tools/select.js';
+import { allTools } from '../src/main/tools/index.js';
+
+// A real-shaped uiautomator dump (Swiggy-like checkout screen).
+const XML = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" clickable="false" bounds="[0,0][1080,2400]">
+<node index="0" text="Search for dishes" resource-id="in.swiggy.android:id/search" class="android.widget.EditText" clickable="true" bounds="[40,120][1040,220]" />
+<node index="1" text="Masala Dosa" class="android.widget.TextView" clickable="false" bounds="[40,300][700,360]" />
+<node index="2" text="" content-desc="Add to cart" class="android.widget.Button" clickable="true" bounds="[760,300][1040,380]" />
+<node index="3" text="Place Order &amp; Pay ₹180" class="android.widget.Button" clickable="true" bounds="[40,2200][1040,2320]" />
+<node index="4" text="" class="android.view.View" clickable="false" bounds="[0,0][0,0]" />
+</node></hierarchy>`;
+
+/** A fake adb: one phone connected, records every shell command. */
+function fakeAdb({ devices = 'List of devices attached\nR58N123 device product:a52 model:Galaxy_A52 device:a52\n' } = {}) {
+  const sent = [];
+  const run = async (args) => {
+    sent.push(args.join(' '));
+    if (args[0] === 'devices') return devices;
+    if (args.join(' ').includes('cat /sdcard/maya-ui.xml')) return XML;
+    if (args[0] === 'exec-out') return Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    if (args.join(' ') === 'shell wm size') return 'Physical size: 1080x2400';
+    if (args.join(' ') === 'shell pm list packages') return 'package:com.whatsapp\npackage:in.swiggy.android\npackage:com.example.notesapp\n';
+    return '';
+  };
+  return { sent, phone: createPhone({ run }) };
+}
+
+test('the phone screen becomes numbered things to tap', () => {
+  const items = parseScreen(XML);
+  assert.deepEqual(items.map((i) => `${i.i} ${i.kind}: ${i.label} @${i.x},${i.y}`), [
+    '1 text box: Search for dishes @540,170', '2 text: Masala Dosa @370,330', '3 button: Add to cart @900,340', '4 button: Place Order & Pay ₹180 @540,2260']);
+});
+
+test('look, open, tap, type, scroll and keys go to adb', async () => {
+  const { sent, phone } = fakeAdb();
+  const seen = await phone.look();
+  assert.equal(seen.phone, 'Galaxy A52');
+  assert.match(seen.picture, /^data:image\/png;base64,/);
+  await phone.tap({ n: 1 });
+  await phone.type("dosa & vada", { enter: true });
+  await phone.scroll('down');
+  await phone.key('back');
+  assert.deepEqual((await phone.open('Notes App')).package, 'com.example.notesapp');
+  assert.deepEqual((await phone.open('whatsapp')).package, 'com.whatsapp');
+  assert.ok(sent.includes('shell input tap 540 170'));
+  assert.ok(sent.includes('shell input text dosa%s\\&%svada'));
+  assert.ok(sent.includes('shell input keyevent 66'));
+  assert.ok(sent.includes('shell input swipe 540 1800 540 720 350'));
+  assert.ok(sent.includes('shell monkey -p com.whatsapp -c android.intent.category.LAUNCHER 1'));
+  await assert.rejects(phone.type('வணக்கம்'), /English letters/);
+});
+
+test('paying on the phone waits for the user; a plain tap does not', async () => {
+  const { sent, phone } = fakeAdb();
+  await phone.look();
+  const asked = [];
+  const tap = phoneTools.find((t) => t.name === 'phone_tap');
+  const ctx = (yes) => ({ services: { phone, confirm: async (r) => { asked.push(r.args.tap); return yes; } } });
+  assert.equal((await tap.run({ number: 4 }, ctx(false))).denied, true);
+  assert.ok(!sent.includes('shell input tap 540 2260'));
+  await tap.run({ number: 3 }, ctx(false)); // "Add to cart" is not a payment
+  assert.ok(sent.includes('shell input tap 900 340'));
+  assert.deepEqual(asked, ['Place Order & Pay ₹180']);
+  assert.ok(phoneRisky('Pay ₹180') && phoneRisky('Send') && !phoneRisky('Search'));
+});
+
+test('clear help when no phone is connected or USB debugging is not allowed', async () => {
+  await assert.rejects(fakeAdb({ devices: 'List of devices attached\n\n' }).phone.look(), /No phone is connected/);
+  await assert.rejects(fakeAdb({ devices: 'List of devices attached\nR58 unauthorized usb:1\n' }).phone.look(), /Allow USB debugging/);
+  assert.equal(adbText('a b'), 'a%sb');
+});
+
+test('"on my phone" requests reach the phone tools', () => {
+  const names = (q) => selectTools(allTools, q).map((t) => t.name);
+  assert.ok(names('open YouTube on my phone and play lofi').includes('phone_open'));
+  assert.ok(names('what is on my phone screen').includes('phone_look'));
+  assert.ok(!names('add a task to buy milk').includes('phone_tap'));
 });
 ```
 

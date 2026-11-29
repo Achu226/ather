@@ -10,5 +10,6 @@ import { everydayTools } from './everyday.js';
 import { peopleTools } from './people.js';
 import { mayaTools } from './maya.js';
 import { browserTools } from './browser.js';
+import { phoneTools } from './phone.js';
 
-export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools];
+export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools, ...phoneTools];

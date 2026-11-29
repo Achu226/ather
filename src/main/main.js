@@ -36,6 +36,8 @@ async function printPdf(html) {
 }
 import { fileURLToPath } from 'node:url';
 import { openStore, now } from './store.js';
+import { createCli } from './services/cli.js';
+import { createPhone } from './services/phone.js';
 import { createTelegram } from './services/telegram.js';
 import { createWatches } from './services/watch.js';
 import { createBrowser } from './services/browser.js';
@@ -199,6 +201,17 @@ app.whenReady().then(async () => {
     },
   });
   services.telegram.start();
+  // Maya from any terminal (`maya "…"`), like Mercury's CLI: local only, a token in Maya's folder, no approvals from there.
+  services.cli = createCli({
+    tokenFile: join(dataDir, 'cli-token'),
+    isLocked: () => !!lockRef?.locked, // lockRef is set further down; only read when a request arrives
+    answer: async (text) => {
+      const reply = await ask({ text, store, tools: [...allTools, ...services.mcpClient.tools()], services: { ...services, confirm: async () => false }, conversationId: phoneConversation(), style: 'short' });
+      windows.broadcast('data:changed');
+      return reply;
+    },
+  });
+  services.cli.start().then((ok) => { if (ok && process.env.LOCALAPPDATA) services.cli.installCommand(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps')); }).catch(() => {});
   // Work timer: goodbye, a minute to say "wait", then a normal shutdown (apps can still ask to save).
   // ATHER_NO_SHUTDOWN: the live tests run the whole goodbye without ever switching the PC off.
   services.session = createSession({ store, activity: services.activity,
@@ -243,6 +256,7 @@ app.whenReady().then(async () => {
   };
   // Camera eyes: a webcam photo only when asked; OCR reads printed text from it.
   services.camera = () => windows.cameraFrame();
+  services.phone = createPhone(); // Maya works the apps on the user's Android phone over adb
   services.phoneCall = (number) => phoneCall({ pc: services.pc, open: (url) => shell.openExternal(url), number });
   services.ocr = async (image) => (await ml.call('ocr', image)).text || '';
   services.interpreter = (lang) => { if (lang) windows.expand(false); windows.toNotch('interpreter', lang); };

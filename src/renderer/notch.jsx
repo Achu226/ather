@@ -9,7 +9,7 @@ import { useAsk } from './shared/useAsk.js';
 import { startRecording, playSpeech, stopSpeech, chime } from './shared/audio.js';
 import { listenOnce, watchForInterrupt, isStopPhrase, matchWake, greeting, nextSentence } from './shared/voice.js';
 import { detectEmotion, afterFeeling } from './shared/emotion.js';
-import { parseCommand, parseYesNo } from './shared/voicecommands.js';
+import { parseCommand, parseYesNo, parseDictation } from './shared/voicecommands.js';
 import { workMood } from './shared/work.js';
 import { startNoiseSwitch } from './shared/noiseswitch.js';
 import { installVoiceHelpers } from './shared/voicenotes.js';
@@ -59,6 +59,7 @@ function Notch() {
   const turnText = useRef(''); // the answer as it streams, for speaking sentence by sentence
   turnText.current = turn?.text || '';
   const recorder = useRef(null);
+  const dictating = useRef(false); // hands-free typing in voice mode ("start dictation" … "stop dictation")
   const recMode = useRef(null); // 'ask' | 'dictate' | 'write' while the mic records
   const [timers, setTimers] = useState([]);
   const [, tick] = useState(0); // redraws the timer badge every second
@@ -358,9 +359,26 @@ function Notch() {
         }
         if (!text) continue;
         ather.voiceHeard();
+        // Hands-free typing (talk to Claude, ChatGPT or any chat box): everything said is typed until "stop dictation";
+        // "send it" presses Enter, "new line", "scratch that". An SOS still works while dictating.
+        if (dictating.current && parseCommand(text)?.cmd !== 'sos') {
+          const d = parseDictation(text);
+          if (d.action === 'stop') { dictating.current = false; chime(); setNotice(null); await say('Stopped typing.'); continue; }
+          const c = d.action === 'scratch' ? { cmd: 'keys', keys: 'ctrl+z' } : d.action === 'newline' ? { cmd: 'keys', keys: 'shift+enter' }
+            : d.action === 'send' ? { cmd: 'dictate', send: true } : { cmd: 'dictate', text: d.text, send: d.send };
+          const r = await ather.voiceCommand(c).catch((e) => ({ error: errText(e) }));
+          if (r?.error) await say(r.error); else flash('nod', 700);
+          continue;
+        }
         // "show numbers", "click 5", "help", "read the screen", "type …": done at once, no AI needed.
         // Commands come before "stop": while an alarm counts down, "stop" / "cancel" must cancel the alarm.
         const command = parseCommand(text);
+        if (command?.cmd === 'dictation') {
+          dictating.current = true;
+          setNotice({ title: 'Typing for you', body: 'Talk and I type it into your app. Say “send it” to send, “new line”, “scratch that”, or “stop dictation”.' });
+          await say('Okay, I am typing. Say send it when you are ready.');
+          continue;
+        }
         // "Good answer" / "bad answer": a bad one asks what to change, and Maya follows that from now on.
         if (command?.cmd === 'feedback') {
           let note = '';

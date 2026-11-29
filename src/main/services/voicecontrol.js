@@ -3,6 +3,7 @@
 // always in the app the user is working in (never in Maya itself).
 import { cellCenter, toSendKeys } from '../tools/computer.js';
 import { createScanner } from './scanning.js';
+import { cleanDictation } from './dictate.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // UI Automation control types, as a person would say them.
@@ -11,6 +12,9 @@ const KINDS = { Button: 'button', Hyperlink: 'link', Edit: 'text box', Text: 'te
 const REPEATABLE =new Set(['scroll', 'keys', 'click', 'cell', 'drag', 'magnify', 'page', 'minimize']);
 const READ_LIMIT = 1500; // about a minute of speech; "read" again continues later
 // Windows Magnifier keys (virtual-key codes): Win + Plus / Minus / Esc, Ctrl + Alt + L / F / D for the view.
+// Windows key chords for window commands (Win = 0x5b, Shift = 0x10, Alt = 0x12, arrows 0x25-0x28, F4 = 0x73, D = 0x44).
+const WINDOW = { left: [0x5b, 0x25], right: [0x5b, 0x27], max: [0x5b, 0x26], restore: [0x5b, 0x28], screen: [0x5b, 0x10, 0x27], close: [0x12, 0x73], desktop: [0x5b, 0x44] };
+const WINDOW_SAID = { left: 'Moved to the left', right: 'Moved to the right', max: 'Maximised', restore: 'Restored', screen: 'Moved to the other screen', close: 'Closed', desktop: 'Desktop' };
 const MAGNIFIER = { in: [0x5b, 0xbb], out: [0x5b, 0xbd], off: [0x5b, 0x1b], lens: [0x11, 0x12, 0x4c], full: [0x11, 0x12, 0x46], docked: [0x11, 0x12, 0x44] };
 
 /** A document split into spoken pages of about a minute each, cut at a paragraph or sentence (exported for tests). */
@@ -42,6 +46,7 @@ export function snippetFor(all, said) {
 
 export function createVoiceControl({ pc, overlay, computer, bounds, keyboard = () => {}, sos = null, session = null, findDoc = null, snippets = () => ({}), scanMs = () => 1200, onScan = () => {} }) {
   let mode = null; // 'numbers' | 'grid' | 'scan' | null
+  let dictated = false; // hands-free typing: the last part typed since the last send (the next one gets a space)
   let elements = [];
   let scanner = null, scanTimer = null;
   let reading = { text: '', at: 0 };
@@ -150,6 +155,24 @@ export function createVoiceControl({ pc, overlay, computer, bounds, keyboard = (
           return { said: saved ? 'Typed it' : 'Typed' };
         }
         case 'minimize': await toApp(); await pc.minimizeForeground(); await refresh(); return { said: 'Minimised' };
+        case 'window': {
+          if (!WINDOW[c.action]) return { error: 'I can move a window left or right, maximise, restore, close it, or send it to the other screen.' };
+          await toApp(); await pc.chord(...WINDOW[c.action]); await refresh();
+          return { said: WINDOW_SAID[c.action] };
+        }
+        case 'dictate': {
+          // Hands-free typing: each spoken part is cleaned ("um" out, "comma" → ,) and typed after the last one.
+          await toApp();
+          if (c.text) {
+            let s = cleanDictation(c.text);
+            // A part that continues a sentence starts in lowercase ("…the auth file, and fix the bug"); "I" stays.
+            if (dictated && !/[.!?]$/.test(dictated) && !/^I\b/.test(s)) s = s.charAt(0).toLowerCase() + s.slice(1);
+            await pc.type(`${dictated ? ' ' : ''}${s}`);
+            dictated = s;
+          }
+          if (c.send) { await pc.keys(toSendKeys('enter')); dictated = false; }
+          return { said: c.send ? 'Sent' : 'Typed' };
+        }
         case 'scan': return c.on ? startScan() : (stopScan(), { said: 'Scanning stopped' });
         case 'switch': return api.press();
         case 'keyboard': keyboard(c.on); return { said: c.on ? 'Keyboard open' : 'Keyboard closed' };

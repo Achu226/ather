@@ -12,6 +12,22 @@ const SHORTCUTS = {
   'zoom in': 'ctrl+=', 'zoom out': 'ctrl+-', 'find on page': 'ctrl+f',
 };
 
+/**
+ * While dictating (hands-free typing), what one utterance means: type it, send (Enter), a new line, undo the last
+ * part, or stop. "fix the login bug, send it" types the words and then sends.
+ */
+export function parseDictation(text) {
+  const raw = text.trim().replace(/[“”"]/g, '');
+  const t = raw.toLowerCase().replace(/[.,!?]+$/g, '').trim();
+  if (/^(stop|end|finish|exit|done)( (the )?(dictation|dictating|typing))?$|^stop dictation$|^டிக்டேஷன் நிறுத்து$|^நிறுத்து$/.test(t)) return { action: 'stop' };
+  if (/^(scratch|delete|undo|remove) (that|it|the last (bit|part|line))$|^undo$/.test(t)) return { action: 'scratch' };
+  if (/^(new|next) line$|^புது வரி$/.test(t)) return { action: 'newline' };
+  if (/^(send|submit|enter)( it| that| the message)?$|^press enter$|^அனுப்பு$/.test(t)) return { action: 'send' };
+  const m = raw.match(/^(.*?)[,.;\s]+(?:and )?(?:send|submit) it[.!]?$/i);
+  if (m && m[1].trim()) return { action: 'type', text: m[1].trim(), send: true };
+  return { action: 'type', text: raw };
+}
+
 /** Spoken yes / no for approval cards, in English and Tamil. null when it is neither. */
 export function parseYesNo(text) {
   const t = text.toLowerCase().replace(/[.,!?]/g, ' ').trim();
@@ -89,6 +105,16 @@ export function parseCommand(text) {
   }
   if (SHORTCUTS[t]) return { cmd: 'keys', keys: SHORTCUTS[t] };
   if (/^minimi[sz]e( (this|the) window)?$/.test(t)) return { cmd: 'minimize' };
+  // Windows by voice ("slide it to the left", "maximise", "move it to the other screen", "close the window").
+  m = t.match(/^(?:slide|snap|move|put|push|drag) (?:it|this|the window|this window|the app)? ?(?:to |towards )?(?:the )?(left|right)(?: side| half)?$/);
+  if (m) return { cmd: 'window', action: m[1] };
+  if (/^(maximi[sz]e|make it (big|bigger|full ?screen)|full ?size)( (this|the) window)?$/.test(t)) return { cmd: 'window', action: 'max' };
+  if (/^(restore|unmaximi[sz]e|make it (small|smaller))( (this|the) window)?$/.test(t)) return { cmd: 'window', action: 'restore' };
+  if (/^(move|send|put) (it|this|the window|this window) to the (other|next|second) (screen|monitor|display)$/.test(t)) return { cmd: 'window', action: 'screen' };
+  if (/^close (this|the) (window|app)$|^close it$/.test(t)) return { cmd: 'window', action: 'close' };
+  if (/^show (the )?desktop$/.test(t)) return { cmd: 'window', action: 'desktop' };
+  // Hands-free typing into any app (talk to Claude, ChatGPT or a chat box without the keyboard): see parseDictation.
+  if (/^(start|begin|turn on) (dictation|dictating|hands-?free typing)$|^dictation mode$|^type (everything|what) i say$|^டிக்டேஷன் (ஆரம்பி|தொடங்கு)$/.test(t)) return { cmd: 'dictation', on: true };
 
   // "write a letter…" and "type of animals…" are questions for Maya, not text to type.
   m = text.trim().match(/^(?:type(?!\s+of\b)|dictate|டைப் பண்ணு|எழுது)[:,]?\s+(.+)$/i);
