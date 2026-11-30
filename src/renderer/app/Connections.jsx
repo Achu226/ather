@@ -6,7 +6,7 @@ const errText = (e) => e.message.replace(/^Error invoking remote method '[^']+':
 function Card({ icon, name, on, detail, children, say }) {
   return (
     <section className="panel conn" aria-label={name}>
-      <div className="row"><h2 style={{ margin: 0 }}>{icon} {name}</h2><span className="spacer" /><span className={`badge ${on ? '' : 'late'}`}>{on ? '✓ Connected' : 'Not connected'}</span></div>
+      <div className="row"><h2 style={{ margin: 0 }}>{icon} {name}</h2><span className="spacer" />{on !== null && <span className={`badge ${on ? '' : 'late'}`}>{on ? '✓ Connected' : 'Not connected'}</span>}</div>
       <p className="muted">{detail}</p>
       {children}
       {say && <p className="muted"><small>Say: “{say}”</small></p>}
@@ -129,6 +129,16 @@ export default function Connections({ go, version }) {
           detail="Maya's own browser: sign in to your sites once (Gmail, college portal, shops), then Maya reads, clicks and types there for you. She never types passwords, and asks before sending, buying, posting or deleting."
           say="open my college portal and check my attendance">
           <button className="btn small primary" onClick={() => window.ather.browserShow()}>Open Maya browser to sign in</button>
+        </Card>
+
+        <Card icon="💬" name="Social media" on={null}
+          detail="Sign in once to each site in Maya's browser (you type the password yourself). Then Maya reads your notifications and messages, replies and posts by voice, and always asks before posting or sending."
+          say="anything new on my social media?">
+          <div className="row wrap">
+            {[['Instagram', 'https://www.instagram.com/'], ['Facebook', 'https://www.facebook.com/'], ['X (Twitter)', 'https://x.com/login'], ['LinkedIn', 'https://www.linkedin.com/login'], ['YouTube', 'https://www.youtube.com/'], ['Reddit', 'https://www.reddit.com/login/'], ['WhatsApp Web', 'https://web.whatsapp.com/']].map(([site, url]) => (
+              <button key={site} className="btn small" onClick={() => window.ather.browserShow(url)} aria-label={`Sign in to ${site} in Maya's browser`}>{site}</button>
+            ))}
+          </div>
         </Card>
 
         <Card icon="🔔" name="Watch a website" on={watches.length > 0}

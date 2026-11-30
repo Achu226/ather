@@ -50,6 +50,12 @@ export const MCP_PRESETS = {
     ...npx('@upstash/context7-mcp@4.4.4'),
     keywords: ['docs', 'documentation', 'library', 'api', 'react', 'node', 'python', 'electron', 'framework', 'how do i use'], permission: 'auto',
   },
+  // github.com/CursorTouch/Windows-MCP (MIT): any app on the PC through Windows' accessibility tree. Needs uv (winget install astral-sh.uv).
+  windows: {
+    name: 'Whole computer (Windows-MCP)', description: 'The open-source Windows-MCP: sees every window and works any app (click, type, scroll, shortcuts, PowerShell). Anything that changes something asks you first.',
+    command: 'cmd.exe', args: ['/c', 'uvx', 'windows-mcp@0.9.0'],
+    keywords: ['windows-mcp', 'whole computer', 'whole laptop', 'entire computer', 'entire laptop', 'any app'], permission: 'ask',
+  },
   thinking: {
     name: 'Sequential thinking', description: 'Breaks hard problems into steps and revises the plan as it goes.',
     ...npx('@modelcontextprotocol/server-sequential-thinking@2.0.0'),

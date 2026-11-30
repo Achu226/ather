@@ -1,6 +1,6 @@
-# Maya 1.9.1 — source code guide
+# Maya 1.9.2 — source code guide
 
-Every source file, in reading order, grouped by the modules of the AETHER project report. 225 files, 21,612 lines. Languages: JavaScript (Node.js + React), HTML, CSS; C# and PowerShell inside src/main/services/pc.js; Windows batch files.
+Every source file, in reading order, grouped by the modules of the AETHER project report. 227 files, 21,754 lines. Languages: JavaScript (Node.js + React), HTML, CSS; C# and PowerShell inside src/main/services/pc.js; Windows batch files.
 
 Start here: `start.bat` runs Maya from this folder; `install.bat` installs the latest release on another PC.
 
@@ -47,17 +47,18 @@ Speech to text (Whisper), text to speech (Kokoro, Tamil MMS), the face window (n
 | 35 | [src/main/services/cli.js](../src/main/services/cli.js) | 64 | Talk to Maya from any terminal, like Mercury's `mercury` command: `maya "add a task to call the bank tomorrow"`. |
 | 36 | [src/main/services/phone.js](../src/main/services/phone.js) | 122 | Maya uses the apps on your Android phone (like the Mika / phone-agent repos): it reads the screen as numbered buttons |
 | 37 | [src/main/tools/phone.js](../src/main/tools/phone.js) | 57 | Phone agent tools: Maya works the apps on the user's Android phone (adb), looking before it acts. |
-| 38 | [src/renderer/sos.html](../src/renderer/sos.html) | 31 | Page for the full-screen SOS sign. |
-| 39 | [src/renderer/sos.jsx](../src/renderer/sos.jsx) | 64 | Full-screen emergency sign: a countdown first (so a misheard "help" can be undone), then a flashing |
-| 40 | [src/main/services/session.js](../src/main/services/session.js) | 79 | Work timer: "work for 2 hours, then shut down". When time is up Maya sums up the day, says goodbye, |
-| 41 | [src/main/services/chatbots.js](../src/main/services/chatbots.js) | 55 | "Ask ChatGPT / ask Claude …" for people who cannot type: open the prompt in the user's own browser (where they |
-| 42 | [src/renderer/shared/MicButton.jsx](../src/renderer/shared/MicButton.jsx) | 15 |  |
-| 43 | [src/renderer/app.html](../src/renderer/app.html) | 13 | Page for the app window. |
-| 44 | [src/renderer/app.jsx](../src/renderer/app.jsx) | 110 | The app window: sidebar sections, setup, lock screen and approvals. |
-| 45 | [src/renderer/app.css](../src/renderer/app.css) | 314 | Styles of the app window (chat, workflows, timetable, meters…). |
-| 46 | [src/renderer/shared/base.css](../src/renderer/shared/base.css) | 204 | Shared colours, light/dark theme and face animations. |
-| 47 | [src/renderer/app/Chat.jsx](../src/renderer/app/Chat.jsx) | 239 | ChatGPT-style chat: conversations, model picker, files, voice, agent checklist. |
-| 48 | [src/renderer/app/Home.jsx](../src/renderer/app/Home.jsx) | 173 | Home: briefing, today, coming up (classes, exams), what Maya noticed. |
+| 38 | [src/main/tools/social.js](../src/main/tools/social.js) | 60 | Social media by voice, in Maya's own browser where the user signed in once: open a site's feed, notifications or |
+| 39 | [src/renderer/sos.html](../src/renderer/sos.html) | 31 | Page for the full-screen SOS sign. |
+| 40 | [src/renderer/sos.jsx](../src/renderer/sos.jsx) | 64 | Full-screen emergency sign: a countdown first (so a misheard "help" can be undone), then a flashing |
+| 41 | [src/main/services/session.js](../src/main/services/session.js) | 79 | Work timer: "work for 2 hours, then shut down". When time is up Maya sums up the day, says goodbye, |
+| 42 | [src/main/services/chatbots.js](../src/main/services/chatbots.js) | 55 | "Ask ChatGPT / ask Claude …" for people who cannot type: open the prompt in the user's own browser (where they |
+| 43 | [src/renderer/shared/MicButton.jsx](../src/renderer/shared/MicButton.jsx) | 15 |  |
+| 44 | [src/renderer/app.html](../src/renderer/app.html) | 13 | Page for the app window. |
+| 45 | [src/renderer/app.jsx](../src/renderer/app.jsx) | 110 | The app window: sidebar sections, setup, lock screen and approvals. |
+| 46 | [src/renderer/app.css](../src/renderer/app.css) | 314 | Styles of the app window (chat, workflows, timetable, meters…). |
+| 47 | [src/renderer/shared/base.css](../src/renderer/shared/base.css) | 204 | Shared colours, light/dark theme and face animations. |
+| 48 | [src/renderer/app/Chat.jsx](../src/renderer/app/Chat.jsx) | 239 | ChatGPT-style chat: conversations, model picker, files, voice, agent checklist. |
+| 49 | [src/renderer/app/Home.jsx](../src/renderer/app/Home.jsx) | 173 | Home: briefing, today, coming up (classes, exams), what Maya noticed. |
 
 ## 2. Supervisor Orchestration Core
 
@@ -70,8 +71,8 @@ Understands the request, picks the model, chooses tools, plans multi-step goals 
 | 3 | [src/main/personality.js](../src/main/personality.js) | 99 | Personalities from the website (Normal, Brother, Anime Girl, Butler, Italian, Russian), written for Maya. |
 | 4 | [src/main/providers.js](../src/main/providers.js) | 112 | Every place a model can run: local (Ollama, LM Studio) or cloud (any OpenAI-compatible API). |
 | 5 | [src/main/ollama.js](../src/main/ollama.js) | 92 | Talks to Ollama: is it running, pull models, build ather-brain/ather-smart, embeddings, free the GPU. |
-| 6 | [src/main/tools/index.js](../src/main/tools/index.js) | 16 | The full list of tools the AI can use. |
-| 7 | [src/main/tools/select.js](../src/main/tools/select.js) | 78 | Give the model only the tools a request can need: ~60 tool descriptions confuse small models into |
+| 6 | [src/main/tools/index.js](../src/main/tools/index.js) | 17 | The full list of tools the AI can use. |
+| 7 | [src/main/tools/select.js](../src/main/tools/select.js) | 80 | Give the model only the tools a request can need: ~60 tool descriptions confuse small models into |
 | 8 | [src/main/services/skills.js](../src/main/services/skills.js) | 105 | Skills: named recipes Maya follows ("when I say goodnight, turn on dark mode and read tomorrow's tasks"). |
 | 9 | [src/main/services/learning.js](../src/main/services/learning.js) | 79 | Learning from the user, all on this PC: words Maya keeps mishearing, and what the user liked or did not like. |
 | 10 | [src/main/services/worklog.js](../src/main/services/worklog.js) | 55 | The work monitor: every action Maya takes, in plain words ("Wrote app.js", "Sent an email to Rahul"), |
@@ -79,7 +80,7 @@ Understands the request, picks the model, chooses tools, plans multi-step goals 
 | 12 | [src/renderer/app/Skills.jsx](../src/renderer/app/Skills.jsx) | 56 |  |
 | 13 | [src/renderer/app/Monitor.jsx](../src/renderer/app/Monitor.jsx) | 56 |  |
 | 14 | [src/renderer/app/Agent.jsx](../src/renderer/app/Agent.jsx) | 152 |  |
-| 15 | [src/renderer/app/Connections.jsx](../src/renderer/app/Connections.jsx) | 154 |  |
+| 15 | [src/renderer/app/Connections.jsx](../src/renderer/app/Connections.jsx) | 164 |  |
 | 16 | [src/renderer/app/Brain.jsx](../src/renderer/app/Brain.jsx) | 113 |  |
 | 17 | [src/renderer/shared/work.js](../src/renderer/shared/work.js) | 9 | The face Maya makes while a tool runs, like a person at work (exported for tests). */ |
 | 18 | [src/main/services/workflows.js](../src/main/services/workflows.js) | 115 | Runs saved routines as workflows: each step has a live state (waiting, running, awaiting approval, |
@@ -136,7 +137,7 @@ Git and GitHub: commits, publishing to GitHub Pages (asks first), MCP servers, r
 | # | File | Lines | What it does |
 |---|---|---|---|
 | 1 | [src/main/services/mcp-client.js](../src/main/services/mcp-client.js) | 127 | MCP client: connects Maya to other MCP servers (stdio or HTTP) and turns their tools into Maya tools. |
-| 2 | [src/main/services/mcp-presets.js](../src/main/services/mcp-presets.js) | 72 | Ready-made MCP servers. npx-based ones need Node.js on the PC (start.bat / install.bat install it). |
+| 2 | [src/main/services/mcp-presets.js](../src/main/services/mcp-presets.js) | 78 | Ready-made MCP servers. npx-based ones need Node.js on the PC (start.bat / install.bat install it). |
 | 3 | [src/main/services/mcp.js](../src/main/services/mcp.js) | 51 | "Connect Claude, Codex, your own agent": a local MCP server exposing Maya's tools. Localhost only. |
 | 4 | [src/renderer/app/Mcp.jsx](../src/renderer/app/Mcp.jsx) | 126 | Connected tools (MCP servers): status, permissions, logs, add your own. |
 | 5 | [src/main/updater.js](../src/main/updater.js) | 31 | Updates from GitHub releases (electron-updater). Quietly does nothing until a release feed is configured. |
@@ -303,12 +304,13 @@ Automatic checks (npm test). Model tests skip themselves when a model is not dow
 | 44 | [test/session.test.js](../test/session.test.js) | 321 | Work timer goodbye and shutdown (never real), voice wait/magnifier/pages, blink click, care reminders, emergency call, ChatGPT answer reading. |
 | 45 | [test/skills-learn.test.js](../test/skills-learn.test.js) | 77 |  |
 | 46 | [test/skills.test.js](../test/skills.test.js) | 77 | Skills: built-ins use real tools, the right skill is picked, everyday sentences pick none, taught skills by name. |
-| 47 | [test/sos.test.js](../test/sos.test.js) | 118 | Emergency: countdown, cancel, caregiver email, check-in hours. |
-| 48 | [test/speakboard.test.js](../test/speakboard.test.js) | 28 |  |
-| 49 | [test/student.test.js](../test/student.test.js) | 85 | Timetable, exams, class alerts, clipboard, health breaks. |
-| 50 | [test/telegram.test.js](../test/telegram.test.js) | 213 |  |
-| 51 | [test/voicecommands.test.js](../test/voicecommands.test.js) | 51 | Voice commands, questions left for the AI, spoken yes/no in English and Tamil. |
-| 52 | [test/wake.test.js](../test/wake.test.js) | 56 | "Hey Maya" wake word and stop phrases. |
-| 53 | [test/watch.test.js](../test/watch.test.js) | 82 |  |
-| 54 | [test/web-voice.test.js](../test/web-voice.test.js) | 33 | Web search through the brain + Windows voice fallback. Needs Ollama and internet. |
-| 55 | [test/workflows.test.js](../test/workflows.test.js) | 99 | Workflows: 3 real steps, cancel, pause/resume, retry, approval, schedule. |
+| 47 | [test/social.test.js](../test/social.test.js) | 63 |  |
+| 48 | [test/sos.test.js](../test/sos.test.js) | 118 | Emergency: countdown, cancel, caregiver email, check-in hours. |
+| 49 | [test/speakboard.test.js](../test/speakboard.test.js) | 28 |  |
+| 50 | [test/student.test.js](../test/student.test.js) | 85 | Timetable, exams, class alerts, clipboard, health breaks. |
+| 51 | [test/telegram.test.js](../test/telegram.test.js) | 213 |  |
+| 52 | [test/voicecommands.test.js](../test/voicecommands.test.js) | 51 | Voice commands, questions left for the AI, spoken yes/no in English and Tamil. |
+| 53 | [test/wake.test.js](../test/wake.test.js) | 56 | "Hey Maya" wake word and stop phrases. |
+| 54 | [test/watch.test.js](../test/watch.test.js) | 82 |  |
+| 55 | [test/web-voice.test.js](../test/web-voice.test.js) | 33 | Web search through the brain + Windows voice fallback. Needs Ollama and internet. |
+| 56 | [test/workflows.test.js](../test/workflows.test.js) | 99 | Workflows: 3 real steps, cancel, pause/resume, retry, approval, schedule. |

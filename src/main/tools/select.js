@@ -5,6 +5,8 @@ const ALWAYS = ['memory_save', 'web_search', 'tasks_create', 'reminders_create',
 const GROUPS = [
   // The user's Android phone (adb)
   [/\b(on|in|from|with|using) (my|the) (phone|mobile|android)\b|\bphone screen\b|\bmy phone'?s\b|\bon the phone app\b/i, /^phone_/],
+  // Social media in Maya's browser (signed in)
+  [/\b(instagram|insta|facebook|fb|twitter|tweets?|linkedin|linked in|reddit|threads|social media|socials|my (feed|dms?|notifications))\b/i, /^(social_|browser_)/],
   // People and feelings
   [/\b(whats ?app|message (to )?\w+|text (to )?\w+|call\b|ring|phone|contacts?|number of|save .* number)/i, /^(contacts_|call_contact|whatsapp_message)/],
   [/\b(diary|journal|dear diary|how was my (week|day|month)|what did i write|i feel|i'?m feeling|my mood)/i, /^diary_/],

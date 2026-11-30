@@ -265,7 +265,7 @@ export function registerIpc({ store, ml, services, secrets, windows, mcp, theme,
   // ---------- model providers (Ollama, LM Studio, cloud) ----------
   const providers = services.providers;
   // Brain server: which Ollama Maya thinks on ('' = this PC), and sharing this PC's with the user's laptop.
-  handle('browser:show', () => services.browser.show());
+  handle('browser:show', (url) => services.browser.show(typeof url === 'string' ? url : undefined));
   handle('brain:server', () => ({ host: store.getSetting('brainServer', ''), url: OLLAMA }));
   handle('brain:serverTest', (host) => probeOllama(host));
   handle('brain:serverSet', async (host = '') => {
