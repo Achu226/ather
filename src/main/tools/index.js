@@ -12,5 +12,6 @@ import { mayaTools } from './maya.js';
 import { browserTools } from './browser.js';
 import { phoneTools } from './phone.js';
 import { socialTools } from './social.js';
+import { vaultTools } from './vault.js';
 
-export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools, ...phoneTools, ...socialTools];
+export const allTools = [...productivityTools, ...extraTools, ...assistantTools, ...powerTools, ...pcTools, ...devTools, ...computerTools, ...studentTools, ...everydayTools, ...peopleTools, ...mayaTools, ...browserTools, ...phoneTools, ...socialTools, ...vaultTools];

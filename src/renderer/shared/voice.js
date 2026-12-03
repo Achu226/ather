@@ -17,25 +17,37 @@ let threshold = null;
 
 /** Record one utterance. Resolves with 16 kHz audio, or null if nothing was said / it was cancelled. */
 const PREROLL = 8000; // 0.5 s kept from before speech starts, so the first word is not clipped
+const WARMUP = 10; // ticks (0.5 s): each listen first measures the room again, so a crowd that started since raises the bar
+const ROOM = 60; // ticks (3 s) of between-words sound that set the noise floor
+const MAX_SPEECH_MS = 15_000; // never wait forever for "the speaker" to stop (a loud room can sound like talking)
 const join = (a, b) => { const out = new Float32Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
-export async function listenOnce(signal, onLevel = () => {}, start = startRecording) {
+const floorOf = (levels) => [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.2)];
+// maxMs: the longest piece; one cut there comes back with audio.cut = true (the speech may go on).
+export async function listenOnce(signal, onLevel = () => {}, start = startRecording, { maxMs = MAX_SPEECH_MS } = {}) {
   threshold ??= await calibrate(start);
   const rec = await start();
   let speechStart = 0;
   let lastVoice = 0;
   let before = new Float32Array(0);
+  const room = [];
+  let ticks = 0;
   return new Promise((resolve) => {
     const timer = setInterval(async () => {
       const level = rec.level();
-      onLevel(Math.min(1, level / (threshold * 4)));
       const t = Date.now();
-      if (level > threshold) { speechStart ||= t; lastVoice = t; }
+      // The room's level (people talking around, traffic) is learned only while the user is not speaking.
+      if (++ticks <= WARMUP || level <= threshold) { room.push(level); if (room.length > ROOM) room.shift(); }
+      if (room.length >= WARMUP) threshold = Math.max(0.012, floorOf(room) * 3);
+      onLevel(Math.min(1, level / (threshold * 4)));
+      if (ticks > WARMUP && level > threshold) { speechStart ||= t; lastVoice = t; }
       // Waiting in a quiet room: drop the silence, or a "Hey Maya" said after a long wait becomes a long clip the wake check ignores.
       if (!speechStart) before = join(before, rec.take()).slice(-PREROLL);
-      const ended = speechStart && t - lastVoice > SILENCE_MS;
+      const cut = speechStart && t - lastVoice <= SILENCE_MS && t - speechStart > maxMs;
+      const ended = speechStart && (t - lastVoice > SILENCE_MS || cut);
       if (!signal.aborted && !ended) return;
       clearInterval(timer);
       const audio = join(before, await rec.stop());
+      if (cut) audio.cut = true;
       resolve(!signal.aborted && lastVoice - speechStart >= MIN_SPEECH_MS ? audio : null);
     }, 50);
   });

@@ -7,6 +7,7 @@ import { approvedFolders } from './services/mcp-presets.js';
 import { matchSkill } from './services/skills.js';
 import { logWork } from './services/worklog.js';
 import { scriptLanguage } from './services/sapi.js';
+import { classify, instantAnswer, tierOf, TIER_LABEL } from './services/router.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -36,6 +37,19 @@ const REPEATABLE = /^(computer_(look|click|type|keys|scroll)|screen_look|camera_
  * style: 'short' (notch, spoken) or 'chat' (ChatGPT-style window). mode: auto | fast | think | smart | coder.
  */
 export async function ask({ text, images = [], store, tools, services, onEvent = () => {}, signal, conversationId = null, style = 'short', mode = 'auto' }) {
+  // Router, tier 1: "what are my priorities?", "what time is it?" are answered from saved data before any model runs.
+  const routed = mode === 'auto' && !images.length ? classify(text) : { tier: null };
+  if (routed.tier === 1) {
+    const run = async (name, args) => (await tools.find((t) => t.name === name)?.run(args, { store, services })) ?? [];
+    let top3 = '';
+    try { top3 = services?.vault?.section('Top 3') || ''; } catch { /* no vault yet */ }
+    const answer = await instantAnswer(routed.intent, { run, top3 });
+    onEvent({ type: 'model', key: 'instant', label: TIER_LABEL[1], tier: 1 });
+    saveTurn(store, conversationId, text, answer, 'instant', []);
+    receipt(services, text, 1, routed.intent);
+    onEvent({ type: 'done', text: answer });
+    return answer;
+  }
   const hybrid = store.getSetting('hybrid', false) ? store.getSetting('hybridModel', null) : null;
   let choice = await pickModel(mode, text, { images: images.length, style, hybrid });
   // A multi-step job a skill already knows ("save a WhatsApp video") follows the skill's proven steps, not a fresh plan.
@@ -45,7 +59,7 @@ export async function ask({ text, images = [], store, tools, services, onEvent =
   // Privacy: cloud models never get files, screenshots, documents or pictures unless the user allowed it.
   const cloudLimited = provider && !provider.local && !store.getSetting('cloudShareFiles', false);
   if (cloudLimited) images = [];
-  onEvent({ type: 'model', key: choice.key, label: choice.label });
+  onEvent({ type: 'model', key: choice.key, label: choice.label, tier: routed.tier || tierOf(choice) });
 
   // Agent mode: write the plan up front (structured output is reliable; asking the model to call agent_plan is not).
   let plan = null, projectDir = null;
@@ -267,13 +281,23 @@ export async function ask({ text, images = [], store, tools, services, onEvent =
     answer = last.content.trim() || 'Done.';
   }
 
+  saveTurn(store, conversationId, text, answer, choice.key, toolLog);
+  receipt(services, text, routed.tier || tierOf(choice), routed.intent || choice.key);
+  onEvent({ type: 'done', text: answer });
+  return answer;
+}
+
+function saveTurn(store, conversationId, text, answer, model, toolLog) {
   const stamp = now();
   store.run('INSERT INTO messages (role, content, created_at, conversation_id) VALUES (?,?,?,?)', 'user', text, stamp, conversationId);
   store.run('INSERT INTO messages (role, content, created_at, conversation_id, model, tools) VALUES (?,?,?,?,?,?)',
-    'assistant', answer, now(), conversationId, choice.key, toolLog.length ? JSON.stringify(toolLog) : null);
+    'assistant', answer, now(), conversationId, model, toolLog.length ? JSON.stringify(toolLog) : null);
   if (conversationId) store.run('UPDATE conversations SET updated_at = ? WHERE id = ?', now(), conversationId);
-  onEvent({ type: 'done', text: answer });
-  return answer;
+}
+
+/** A line in today's daily note for every request (its tier); the vault never breaks an answer. */
+function receipt(services, text, tier, intent) {
+  try { services?.vault?.logRequest({ text, tier, intent }); } catch { /* vault folder missing or read-only */ }
 }
 
 // Past-tense actions an answer may claim (said in the first person), and the tools that really do them.

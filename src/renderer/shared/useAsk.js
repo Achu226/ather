@@ -13,7 +13,7 @@ export function useAsk() {
     setTurn({ question, images, text: '', reasoning: '', model: null, tools: [], thinking: true, started });
     const off = window.ather.onAskEvent((e) => {
       if (e.id !== id) return;
-      if (e.type === 'model') setTurn((t) => t && ({ ...t, model: e.label }));
+      if (e.type === 'model') setTurn((t) => t && ({ ...t, model: e.tier > 1 ? `Tier ${e.tier} · ${e.label}` : e.label }));
       if (e.type === 'reasoning') setTurn((t) => t && ({ ...t, reasoning: t.reasoning + e.text }));
       if (e.type === 'token') setTurn((t) => t && ({ ...t, text: t.text + e.text, thoughtFor: t.thoughtFor ?? (t.reasoning ? Math.round((Date.now() - started) / 1000) : null) }));
       if (e.type === 'skill') setTurn((t) => t && ({ ...t, model: [t.model, `✨ ${e.name}`].filter(Boolean).join(' · ') }));

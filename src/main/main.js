@@ -37,6 +37,9 @@ async function printPdf(html) {
 import { fileURLToPath } from 'node:url';
 import { openStore, now } from './store.js';
 import { createCli } from './services/cli.js';
+import { createVault, slug } from './services/vault.js';
+import { syncSkillFiles } from './services/skills.js';
+import { userFolder } from './services/mcp-presets.js';
 import { createPhone } from './services/phone.js';
 import { createTelegram } from './services/telegram.js';
 import { createWatches } from './services/watch.js';
@@ -238,6 +241,11 @@ app.whenReady().then(async () => {
     get on() { return windows.headMouseOpen; },
   };
   services.complete = (prompt) => complete(prompt);
+  // The vault: Maya's memory as Markdown (Obsidian-ready), in Documents\Maya Vault unless moved in settings.
+  // Skills are mirrored as vault/skills/<name>/SKILL.md; one edited there is used from the next start.
+  // A test run (ATHER_DATA) keeps its vault in its own temporary folder, never the user's Documents.
+  services.vault = createVault({ root: () => store.getSetting('vaultDir', '') || (process.env.ATHER_DATA ? join(dataDir, 'vault') : join(userFolder('Documents'), 'Maya Vault')) });
+  try { syncSkillFiles(store, join(services.vault.ensure(), 'skills'), slug); } catch (e) { console.warn('vault:', e.message); }
   // Lite brain: chosen by the user, or on first start when there is no 4 GB graphics card or under 10 GB RAM.
   // start.bat installs only the 2B on Lite laptops. If Maya's own check disagrees (other graphics cards report memory
   // differently), it would ask for a brain that is not there: use the one that is really installed.

@@ -237,12 +237,20 @@ function Notch() {
     if (!wakeOn || voiceMode || recording || locked) return;
     const controller = new AbortController();
     (async () => {
+      let tail = null; // the end of the last piece, when it was cut, so a "Hey Maya" split across two pieces is still heard
       while (!controller.signal.aborted) {
-        const audio = await listenOnce(controller.signal).catch(() => null);
+        // In a crowd, other voices can sound like talking for a long time: listen in pieces of about 4 s.
+        const audio = await listenOnce(controller.signal, undefined, undefined, { maxMs: 4000 }).catch(() => null);
         if (controller.signal.aborted) return;
-        if (!audio || audio.length > 16000 * 4) continue; // wake phrases are short
-        const rest = matchWake(await ather.transcribeQuick(audio).catch(() => ''), (await ather.getSetting('agent', {}))?.name || '');
+        if (!audio) { tail = null; continue; }
+        let clip = audio;
+        if (tail) { clip = new Float32Array(tail.length + audio.length); clip.set(tail); clip.set(audio, tail.length); }
+        tail = audio.cut ? audio.slice(-24000) : null;
+        if (clip.length > 16000 * 6) clip = clip.slice(-16000 * 6);
+        let rest = matchWake(await ather.transcribeQuick(clip).catch(() => ''), (await ather.getSetting('agent', {}))?.name || '');
         if (rest === null) continue;
+        // A cut piece may hold only half of "Hey Maya, set a reminder for…": wake up, but never act on half a request.
+        if (audio.cut) rest = '';
         controller.abort();
         setExpanded(true);
         woke();

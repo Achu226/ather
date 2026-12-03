@@ -23,6 +23,9 @@ const GROUPS = [
   [/\b(play|put on|listen to)\b/i, /^music_play$/],
   [/\b(task|to-?do|remind|reminder|note|habit|focus|pomodoro|calendar|event|schedule|meeting|class|exam|deadline|due|undo|plan my|did i|productive|streak)/i,
     /^(tasks_|notes_|reminders_|habits_|focus_|calendar_|history_|app_undo)/],
+  // The Markdown vault (Obsidian): notes, daily note, reports, harvest
+  [/\b(vault|obsidian|daily note|wiki|harvest|my notes? (folder|files)|reports?|top (3|three)|plan today|brief|deep research|weekly review)\b/i,
+    /^(vault_|daily_plan_save|report_save)/],
   [/\b(open|launch|start|close|quit|volume|louder|quieter|mute|brightness|lock|shutdown|shut down|(turn|switch|power) (off|down)|reboot|restart|sleep|play|pause|next song|previous|music|song|routine|mode|wifi|bluetooth|settings|screen time|spent|youtube|instagram|activity|apps? i used)/i,
     /^(pc_|routines_|activity_|focus_)/],
   [/\b(search|google|latest|news|today|current|price|weather|who won|score|website|web ?page|link|https?:|url|open .*\.com|read this page)/i, /^(web_|open_website)/],
